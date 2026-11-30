@@ -1,12 +1,10 @@
 import os
-import re
 import glob
 import json
 import random
 import requests
 import pandas as pd
 from datetime import datetime, timedelta
-from bs4 import BeautifulSoup
 from collections import Counter
 
 CSV_FILE = "lotto_history.csv"
@@ -59,8 +57,32 @@ def init_from_excel():
     return df
 
 
+def fetch_from_github_lotto(drw_no):
+    """1순위: GitHub 공개 로또 JSON 조회 (해외 IP 차단 없음)"""
+    url = f"https://smok95.github.io/lotto/results/{drw_no}.json"
+    try:
+        res = requests.get(url, headers=HEADERS, timeout=10)
+        if res.status_code == 200:
+            data = res.json()
+            nums = data.get("numbers", [])
+            if len(nums) == 6:
+                date_str = str(data.get("date", ""))[:10] or calc_draw_date(drw_no)
+                return {
+                    "drwNo": int(data["draw_no"]),
+                    "drwNoDate": date_str,
+                    "n1": int(nums[0]), "n2": int(nums[1]), "n3": int(nums[2]),
+                    "n4": int(nums[3]), "n5": int(nums[4]), "n6": int(nums[5]),
+                    "bonus": int(data["bonus_no"]),
+                }
+        else:
+            print(f"GitHub 로또 JSON 미등록({drw_no}회): HTTP {res.status_code}")
+    except Exception as e:
+        print(f"GitHub 로또 JSON 조회 실패({drw_no}회): {e}")
+    return None
+
+
 def fetch_from_dhlottery(drw_no):
-    """1순위: 동행복권 공식 API 조회"""
+    """2순위: 동행복권 공식 API 백업 조회"""
     url = f"https://www.dhlottery.co.kr/common.do?method=getLottoNumber&drwNo={drw_no}"
     try:
         res = requests.get(url, headers=HEADERS, timeout=8)
@@ -74,42 +96,8 @@ def fetch_from_dhlottery(drw_no):
                 "n5": int(data["drwtNo5"]), "n6": int(data["drwtNo6"]),
                 "bonus": int(data["bnusNo"]),
             }
-        print(f"동행복권 API 응답({drw_no}회): {data.get('returnValue')}")
-    except Exception as e:
-        print(f"동행복권 API 조회 실패({drw_no}회): {e}")
-    return None
-
-
-def fetch_from_naver(drw_no):
-    """2순위: 네이버 검색 백업 조회 (특정 회차 직접 검색)"""
-    url = f"https://search.naver.com/search.naver?where=nexearch&query=로또+{drw_no}회+당첨번호"
-    try:
-        res = requests.get(url, headers=HEADERS, timeout=10)
-        soup = BeautifulSoup(res.text, "html.parser")
-
-        # 당첨번호 공 추출 (여러 선택자 대응)
-        balls = []
-        for selector in [".winning_number .ball", ".win_ball .ball", "span.ball"]:
-            found = [
-                int(b.get_text(strip=True))
-                for b in soup.select(selector)
-                if b.get_text(strip=True).isdigit() and 1 <= int(b.get_text(strip=True)) <= 45
-            ]
-            if len(found) >= 7:
-                balls = found[:7]
-                break
-
-        if len(balls) == 7:
-            return {
-                "drwNo": drw_no,
-                "drwNoDate": calc_draw_date(drw_no),
-                "n1": balls[0], "n2": balls[1], "n3": balls[2],
-                "n4": balls[3], "n5": balls[4], "n6": balls[5],
-                "bonus": balls[6],
-            }
-        print(f"네이버 파싱 실패({drw_no}회): 추출된 공 개수={len(balls)}")
-    except Exception as e:
-        print(f"네이버 조회 오류({drw_no}회): {e}")
+    except Exception:
+        pass
     return None
 
 
@@ -121,10 +109,9 @@ def update_history():
     latest_saved = int(df["drwNo"].max())
     updated = False
 
-    # 밀린 회차가 있더라도 순차적으로 모두 업데이트
     while True:
         next_drw = latest_saved + 1
-        new_row = fetch_from_dhlottery(next_drw) or fetch_from_naver(next_drw)
+        new_row = fetch_from_github_lotto(next_drw) or fetch_from_dhlottery(next_drw)
         if not new_row:
             break
         df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
