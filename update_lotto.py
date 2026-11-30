@@ -59,30 +59,57 @@ def init_from_excel():
     return df
 
 
-def fetch_latest_from_naver():
-    url = "https://search.naver.com/search.naver?where=nexearch&query=로또+당첨번호"
+def fetch_from_dhlottery(drw_no):
+    """1순위: 동행복권 공식 API 조회"""
+    url = f"https://www.dhlottery.co.kr/common.do?method=getLottoNumber&drwNo={drw_no}"
+    try:
+        res = requests.get(url, headers=HEADERS, timeout=8)
+        data = res.json()
+        if data.get("returnValue") == "success":
+            return {
+                "drwNo": int(data["drwNo"]),
+                "drwNoDate": data["drwNoDate"],
+                "n1": int(data["drwtNo1"]), "n2": int(data["drwtNo2"]),
+                "n3": int(data["drwtNo3"]), "n4": int(data["drwtNo4"]),
+                "n5": int(data["drwtNo5"]), "n6": int(data["drwtNo6"]),
+                "bonus": int(data["bnusNo"]),
+            }
+        print(f"동행복권 API 응답({drw_no}회): {data.get('returnValue')}")
+    except Exception as e:
+        print(f"동행복권 API 조회 실패({drw_no}회): {e}")
+    return None
+
+
+def fetch_from_naver(drw_no):
+    """2순위: 네이버 검색 백업 조회 (특정 회차 직접 검색)"""
+    url = f"https://search.naver.com/search.naver?where=nexearch&query=로또+{drw_no}회+당첨번호"
     try:
         res = requests.get(url, headers=HEADERS, timeout=10)
         soup = BeautifulSoup(res.text, "html.parser")
-        text = soup.get_text(" ", strip=True)
-        match = re.search(r"(\d+)회\s*\((\d{4}\.\d{2}\.\d{2})\.?\)", text)
-        if not match:
-            return None
 
-        drw_no = int(match.group(1))
-        drw_date = match.group(2).replace(".", "-")
-        win_balls = [int(b.get_text(strip=True)) for b in soup.select(".winning_number .ball")]
-        bonus_balls = [int(b.get_text(strip=True)) for b in soup.select(".bonus_number .ball")]
+        # 당첨번호 공 추출 (여러 선택자 대응)
+        balls = []
+        for selector in [".winning_number .ball", ".win_ball .ball", "span.ball"]:
+            found = [
+                int(b.get_text(strip=True))
+                for b in soup.select(selector)
+                if b.get_text(strip=True).isdigit() and 1 <= int(b.get_text(strip=True)) <= 45
+            ]
+            if len(found) >= 7:
+                balls = found[:7]
+                break
 
-        if len(win_balls) == 6 and len(bonus_balls) == 1:
+        if len(balls) == 7:
             return {
-                "drwNo": drw_no, "drwNoDate": drw_date,
-                "n1": win_balls[0], "n2": win_balls[1], "n3": win_balls[2],
-                "n4": win_balls[3], "n5": win_balls[4], "n6": win_balls[5],
-                "bonus": bonus_balls[0],
+                "drwNo": drw_no,
+                "drwNoDate": calc_draw_date(drw_no),
+                "n1": balls[0], "n2": balls[1], "n3": balls[2],
+                "n4": balls[3], "n5": balls[4], "n6": balls[5],
+                "bonus": balls[6],
             }
+        print(f"네이버 파싱 실패({drw_no}회): 추출된 공 개수={len(balls)}")
     except Exception as e:
-        print(f"네이버 조회 오류: {e}")
+        print(f"네이버 조회 오류({drw_no}회): {e}")
     return None
 
 
@@ -92,13 +119,22 @@ def update_history():
         return df
 
     latest_saved = int(df["drwNo"].max())
-    naver_row = fetch_latest_from_naver()
+    updated = False
 
-    if naver_row and naver_row["drwNo"] > latest_saved:
-        df = pd.concat([df, pd.DataFrame([naver_row])], ignore_index=True)
+    # 밀린 회차가 있더라도 순차적으로 모두 업데이트
+    while True:
+        next_drw = latest_saved + 1
+        new_row = fetch_from_dhlottery(next_drw) or fetch_from_naver(next_drw)
+        if not new_row:
+            break
+        df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
         df = df.drop_duplicates(subset=["drwNo"]).sort_values("drwNo").reset_index(drop=True)
+        latest_saved = next_drw
+        updated = True
+        print(f"{next_drw}회차 업데이트 완료! ({new_row['n1']},{new_row['n2']},{new_row['n3']},{new_row['n4']},{new_row['n5']},{new_row['n6']}+{new_row['bonus']})")
+
+    if updated:
         df.to_csv(CSV_FILE, index=False)
-        print(f"네이버에서 최신 {naver_row['drwNo']}회차 업데이트 완료!")
     else:
         print(f"현재 최신 회차 유지 중 ({latest_saved}회)")
     return df
