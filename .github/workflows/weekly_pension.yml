@@ -2,7 +2,7 @@ name: Weekly Pension 720+ Auto Update
 
 on:
   schedule:
-    - cron: '30 11 * * 4' # 매주 목요일 20:30 KST
+    - cron: '0 3 * * 1' # 매주 목요일 20:30 KST
   workflow_dispatch:
 
 permissions:
