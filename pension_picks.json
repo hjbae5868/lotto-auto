@@ -1,0 +1,13 @@
+{
+  "base_drwNo": 343,
+  "target_drwNo": 344,
+  "latest_jo": 1,
+  "latest_num": "574169",
+  "sets": {
+    "set_1_hot": "1조 149536",
+    "set_2_hot": "1조 144373",
+    "set_3_hot": "4조 444237",
+    "set_4_cold": "1조 970408",
+    "set_5_cold": "5조 880478"
+  }
+}
