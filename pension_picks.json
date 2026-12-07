@@ -1,13 +1,13 @@
 {
-  "base_drwNo": 343,
-  "target_drwNo": 344,
-  "latest_jo": 1,
-  "latest_num": "574169",
+  "base_drwNo": 347,
+  "target_drwNo": 348,
+  "latest_jo": 4,
+  "latest_num": "662653",
   "sets": {
-    "set_1_hot": "1조 809258",
-    "set_2_hot": "4조 547173",
-    "set_3_hot": "1조 836373",
-    "set_4_cold": "2조 767460",
-    "set_5_cold": "2조 387867"
+    "set_1_hot": "1조 946338",
+    "set_2_hot": "1조 832316",
+    "set_3_hot": "4조 936256",
+    "set_4_cold": "1조 827601",
+    "set_5_cold": "2조 427868"
   }
 }
