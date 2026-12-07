@@ -5,7 +5,7 @@ import json
 import random
 import requests
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from bs4 import BeautifulSoup
 from collections import Counter
 
@@ -15,12 +15,20 @@ HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
 }
+KST = timezone(timedelta(hours=9))
+FIRST_DRAW = datetime(2020, 5, 7)
 
 
 def calc_pension_date(drw_no):
     """연금복권720+ 1회차(2020-05-07) 기준 추첨일 계산"""
-    first_draw = datetime(2020, 5, 7)
-    return (first_draw + timedelta(days=(int(drw_no) - 1) * 7)).strftime("%Y-%m-%d")
+    return (FIRST_DRAW + timedelta(days=(int(drw_no) - 1) * 7)).strftime("%Y-%m-%d")
+
+
+def get_max_valid_drw_no():
+    """오늘(한국 시간) 기준으로 이미 추첨이 완료된 최신 회차 계산"""
+    now_kst = datetime.now(KST).replace(tzinfo=None)
+    days_diff = (now_kst - FIRST_DRAW).days
+    return (days_diff // 7) + 1
 
 
 def init_from_excel():
@@ -113,10 +121,18 @@ def update_history():
     if df.empty:
         return df
 
-    latest_saved = int(df["drwNo"].max())
+    max_valid = get_max_valid_drw_no()
     updated = False
 
-    while True:
+    # 잘못 들어간 미래 회차(오늘 날짜 이후) 자동 삭제
+    if int(df["drwNo"].max()) > max_valid:
+        df = df[df["drwNo"] <= max_valid].reset_index(drop=True)
+        updated = True
+        print(f"미래 회차 데이터 정리 완료 (유효 최신 회차: {max_valid}회)")
+
+    latest_saved = int(df["drwNo"].max())
+
+    while latest_saved < max_valid:
         next_drw = latest_saved + 1
         new_row = fetch_latest_pension(next_drw)
         if not new_row:
@@ -137,7 +153,6 @@ def update_history():
 def generate_pension_picks(df):
     d_cols = ["d1", "d2", "d3", "d4", "d5", "d6"]
 
-    # 1~3세트: 역대 조/자리별 최다 출현 상위 기반 가중치 추출
     jo_counts = Counter(df["jo"])
     jo_top = jo_counts.most_common(3)
     jo_nums, jo_weights = [x[0] for x in jo_top], [x[1] for x in jo_top]
@@ -155,7 +170,6 @@ def generate_pension_picks(df):
         if pick_str not in sets_hot:
             sets_hot.append(pick_str)
 
-    # 4~5세트: 최근 20회차 자리별 저출현 번호 기반 추출
     recent = df.tail(20)
     recent_jo = Counter(recent["jo"])
     cold_jos = sorted(range(1, 6), key=lambda x: recent_jo[x])[:3]
