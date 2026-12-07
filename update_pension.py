@@ -12,7 +12,8 @@ from collections import Counter
 CSV_FILE = "pension_history.csv"
 PICKS_FILE = "pension_picks.json"
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
 
@@ -58,25 +59,52 @@ def init_from_excel():
     return df
 
 
+def parse_pension_from_text(text, drw_no):
+    """텍스트에서 특정 회차 이후의 'X조 XXXXXX' 패턴 추출"""
+    idx = text.find(f"{drw_no}회")
+    if idx == -1:
+        return None
+    snippet = text[idx : idx + 600]
+    m = re.search(r"([1-5])\s*조\s*([0-9])\s*([0-9])\s*([0-9])\s*([0-9])\s*([0-9])\s*([0-9])", snippet)
+    if m:
+        jo = int(m.group(1))
+        num_str = "".join(m.groups()[1:])
+        return {
+            "drwNo": drw_no,
+            "drwNoDate": calc_pension_date(drw_no),
+            "jo": jo,
+            "d1": int(num_str[0]), "d2": int(num_str[1]), "d3": int(num_str[2]),
+            "d4": int(num_str[3]), "d5": int(num_str[4]), "d6": int(num_str[5]),
+            "num_str": num_str,
+        }
+    return None
+
+
 def fetch_latest_pension(drw_no):
-    """동행복권 또는 네이버에서 최신 연금복권 회차 조회 시도"""
-    # 1) 동행복권 웹페이지 시도
-    try:
-        url = f"https://www.dhlottery.co.kr/gameResult.do?method=win720&Round={drw_no}"
-        res = requests.get(url, headers=HEADERS, timeout=8)
-        soup = BeautifulSoup(res.text, "html.parser")
-        balls = [b.get_text(strip=True) for b in soup.select(".win720_num .num.large span")]
-        if len(balls) >= 7 and all(x.isdigit() for x in balls[:7]):
-            jo = int(balls[0])
-            num_str = "".join(balls[1:7])
-            return {
-                "drwNo": drw_no, "drwNoDate": calc_pension_date(drw_no), "jo": jo,
-                "d1": int(num_str[0]), "d2": int(num_str[1]), "d3": int(num_str[2]),
-                "d4": int(num_str[3]), "d5": int(num_str[4]), "d6": int(num_str[5]),
-                "num_str": num_str,
-            }
-    except Exception:
-        pass
+    """1순위: 다음 검색, 2순위: 네이버 모바일 검색, 3순위: 동행복권"""
+    sources = [
+        ("다음 검색", f"https://search.daum.net/search?w=tot&q=연금복권+{drw_no}회+당첨번호"),
+        ("네이버 모바일", f"https://m.search.naver.com/search.naver?query=연금복권+{drw_no}회+당첨번호"),
+        ("동행복권", f"https://www.dhlottery.co.kr/gameResult.do?method=win720&Round={drw_no}"),
+    ]
+
+    for name, url in sources:
+        try:
+            res = requests.get(url, headers=HEADERS, timeout=10)
+            if res.status_code != 200:
+                print(f"[{name}] HTTP {res.status_code} ({drw_no}회)")
+                continue
+            soup = BeautifulSoup(res.text, "html.parser")
+            text = soup.get_text(" ", strip=True)
+            parsed = parse_pension_from_text(text, drw_no)
+            if parsed:
+                print(f"[{name}] {drw_no}회 조회 성공: {parsed['jo']}조 {parsed['num_str']}")
+                return parsed
+            else:
+                print(f"[{name}] {drw_no}회 번호 패턴 미발견")
+        except Exception as e:
+            print(f"[{name}] 조회 실패({drw_no}회): {e}")
+
     return None
 
 
